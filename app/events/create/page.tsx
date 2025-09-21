@@ -27,6 +27,7 @@ export default function CreateEventPage() {
     location: "",
     date: "",
     time: "",
+    bannerUrl: "",
   })
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -48,6 +49,7 @@ export default function CreateEventPage() {
         location: formData.location,
         date: eventTimestamp,
         organizerId: organizerId,
+        bannerUrl: formData.bannerUrl || undefined,
       })
 
       toast({
@@ -146,6 +148,17 @@ export default function CreateEventPage() {
                     <Label htmlFor="time" className="text-gray-300">Time</Label>
                     <Input id="time" name="time" type="time" value={formData.time} onChange={handleChange} required />
                   </div>
+                </div>
+
+                <div>
+                  <Label htmlFor="bannerUrl" className="text-gray-300">Event Banner URL (optional)</Label>
+                  <Input
+                    id="bannerUrl"
+                    name="bannerUrl"
+                    value={formData.bannerUrl}
+                    onChange={handleChange}
+                    placeholder="https://..."
+                  />
                 </div>
 
                 <Button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-600 hover:to-amber-600 text-black font-semibold shadow-sm hover:shadow-sm hover:shadow-yellow-500/25 transition-all duration-500 transform hover:scale-105 hover:-translate-y-2">

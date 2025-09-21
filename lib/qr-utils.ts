@@ -1,20 +1,21 @@
 import { v4 as uuidv4 } from "uuid"
 
-export const generateQRCode = (eventId: string, userId: string): string => {
-  // Generate a unique QR code that includes event and user info
-  const ticketId = uuidv4()
-  return `EVENTKEY-${eventId}-${userId}-${ticketId}`
+// New format: PCT-{chainId}-{contract}-{eventId}-{tokenId}
+export const generateQRCode = (chainId: number, contract: string, eventId: string | number, tokenId: string | number): string => {
+  return `PCT-${chainId}-${contract}-${eventId}-${tokenId}`
 }
 
-export const parseQRCode = (qrCode: string) => {
+export const parseQRCode = (qrCode: string): null | { chainId: number; contract: string; eventId: string; tokenId: string } => {
   const parts = qrCode.split("-")
-  if (parts.length !== 4 || parts[0] !== "EVENTKEY") {
+  if (parts.length !== 5 || parts[0] !== "PCT") {
     return null
   }
-
+  const chainId = Number(parts[1])
+  if (!Number.isFinite(chainId)) return null
   return {
-    eventId: parts[1],
-    userId: parts[2],
-    ticketId: parts[3],
+    chainId,
+    contract: parts[2],
+    eventId: parts[3],
+    tokenId: parts[4],
   }
 }

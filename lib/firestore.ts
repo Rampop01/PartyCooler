@@ -48,6 +48,7 @@ export interface Event {
   location: string
   date: Timestamp
   organizerId: string
+  bannerUrl?: string
   createdAt: Timestamp
 }
 

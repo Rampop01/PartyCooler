@@ -2,6 +2,8 @@
 
 import { useState } from "react"
 import { QrReader } from "@blackbox-vision/react-qr-reader"
+import { parseQRCode } from "@/lib/qr-utils"
+import { publicClient, walletClient, ticketAbi, ticketContractAddress } from "@/lib/user-api"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -27,36 +29,62 @@ export function QRScanner() {
     setLastScannedCode(qrCode)
 
     try {
-      const response = await fetch("/api/tickets/validate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ qrCode }),
-      })
+      const decoded = parseQRCode(qrCode)
+      if (decoded && decoded.contract.toLowerCase() === ticketContractAddress.toLowerCase()) {
+        const pc = publicClient()
+        const [valid, checkedIn, ownerAddr] = await pc.readContract({
+          address: ticketContractAddress,
+          abi: ticketAbi,
+          functionName: "validateTicket",
+          args: [BigInt(decoded.tokenId), BigInt(decoded.eventId)],
+        }) as unknown as [boolean, boolean, string]
 
-      const data = await response.json()
-
-      setScanResult({
-        valid: data.valid,
-        message: data.message,
-        ticket: data.ticket,
-        event: data.event,
-      })
-
-      // Auto-clear result after 5 seconds for valid tickets
-      if (data.valid) {
-        setTimeout(() => {
-          setScanResult(null)
-          setLastScannedCode("")
-        }, 5000)
+        if (!valid) {
+          setScanResult({ valid: false, message: "Invalid ticket - not found for event" })
+        } else if (checkedIn) {
+          setScanResult({ valid: false, message: "Ticket already used" })
+        } else {
+          // Attempt on-chain check-in with current wallet
+          try {
+            const wc = walletClient()
+            const [from] = await wc.requestAddresses()
+            await wc.writeContract({
+              address: ticketContractAddress,
+              abi: ticketAbi,
+              functionName: "checkIn",
+              args: [BigInt(decoded.tokenId)],
+              account: from,
+            })
+            setScanResult({ valid: true, message: `Checked in ${ownerAddr}` })
+            setTimeout(() => { setScanResult(null); setLastScannedCode("") }, 5000)
+            return
+          } catch (e) {
+            // Fallback to API validation/check-in (Firestore flow)
+          }
+          // fallthrough to API if write failed
+          const response = await fetch("/api/tickets/validate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ qrCode }),
+          })
+          const data = await response.json()
+          setScanResult({ valid: data.valid, message: data.message, ticket: data.ticket, event: data.event })
+          if (data.valid) setTimeout(() => { setScanResult(null); setLastScannedCode("") }, 5000)
+        }
+      } else {
+        // Old format or different contract: use API fallback
+        const response = await fetch("/api/tickets/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ qrCode }),
+        })
+        const data = await response.json()
+        setScanResult({ valid: data.valid, message: data.message, ticket: data.ticket, event: data.event })
+        if (data.valid) setTimeout(() => { setScanResult(null); setLastScannedCode("") }, 5000)
       }
     } catch (error) {
       console.error("Validation error:", error)
-      setScanResult({
-        valid: false,
-        message: "Validation failed - please try again",
-      })
+      setScanResult({ valid: false, message: "Validation failed - please try again" })
     } finally {
       setIsValidating(false)
     }

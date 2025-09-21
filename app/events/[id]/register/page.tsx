@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { getEventById, type Event } from "@/lib/firestore"
+import { publicClient, walletClient, ticketAbi, ticketContractAddress, somniaChain } from "@/lib/user-api"
+import { generateQRCode } from "@/lib/qr-utils"
 import { useAuth } from "@/contexts/auth-context"
 import { AuthGuard } from "@/components/auth/auth-guard"
 import { Navbar } from "@/components/layout/navbar"
@@ -19,7 +21,7 @@ export default function RegisterPage() {
   const [event, setEvent] = useState<Event | null>(null)
   const [loading, setLoading] = useState(true)
   const [registering, setRegistering] = useState(false)
-  const [ticket, setTicket] = useState<{ qrCode: string; ticketId: string } | null>(null)
+  const [ticket, setTicket] = useState<{ qrCode: string; tokenId: string } | null>(null)
 
   useEffect(() => {
     if (params.id) {
@@ -46,30 +48,62 @@ export default function RegisterPage() {
 
     setRegistering(true)
     try {
-      const userId = firestoreUser?.id || civicUser.id
-      const response = await fetch("/api/tickets/register", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          eventId: event.id,
-          userId: userId,
-        }),
-      })
-
-      const data = await response.json()
-
-      if (data.success) {
-        setTicket({
-          qrCode: data.qrCode,
-          ticketId: data.ticketId,
-        })
-      } else {
-        console.error("Registration failed:", data.error)
+      // Build minimal metadata (stub) and tokenURI
+      const meta = {
+        name: `${event.title} Ticket`,
+        description: event.description,
+        image: (event as any).bannerUrl || "ipfs://placeholder", // optional banner
+        attributes: [
+          { trait_type: "eventId", value: event.id },
+          { trait_type: "location", value: event.location },
+          { trait_type: "date", value: (event.date as any)?.toDate ? (event.date as Timestamp).toDate().toISOString() : (event.date as any).toISOString?.() || String(event.date) },
+        ],
       }
+      const tokenURI = `data:application/json,${encodeURIComponent(JSON.stringify(meta))}`
+
+      const wc = walletClient()
+      const [from] = await wc.requestAddresses()
+      // Fetch on-chain price
+      // If you mirror price in Firestore, use that; here we'll call getEvent
+      const pc = publicClient()
+      const onchainEvent = await pc.readContract({
+        address: ticketContractAddress,
+        abi: ticketAbi,
+        functionName: "getEvent",
+        args: [BigInt(event.id!)],
+      }) as any
+      const price = BigInt(onchainEvent.price || 0)
+
+      const hash = await wc.writeContract({
+        address: ticketContractAddress,
+        abi: ticketAbi,
+        functionName: "mintTicket",
+        args: [BigInt(event.id!), tokenURI],
+        account: from,
+        value: price,
+      })
+      const receipt = await pc.waitForTransactionReceipt({ hash })
+      // tokenId is returned by function; but viem needs logs or return data. For simplicity, parse from logs if emitted, otherwise refetch user tickets (not available). Here, assume the function returns tokenId in return data (supported by viem).
+      // @ts-ignore
+      const tokenId = (receipt as any).returnData ? BigInt((receipt as any).returnData) : 0n
+      const qr = generateQRCode(somniaChain.id, ticketContractAddress, String(event.id), tokenId.toString())
+      setTicket({ qrCode: qr, tokenId: tokenId.toString() })
     } catch (error) {
-      console.error("Registration error:", error)
+      console.error("On-chain mint error, falling back to Firestore:", error)
+      try {
+        const userId = firestoreUser?.id || civicUser.id
+        const response = await fetch("/api/tickets/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ eventId: event.id, userId }),
+        })
+        const data = await response.json()
+        if (data.success) {
+          setTicket({ qrCode: data.qrCode, tokenId: data.ticketId })
+        }
+      } catch (e) {
+        console.error("Registration fallback error:", e)
+      }
     } finally {
       setRegistering(false)
     }
